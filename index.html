@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DRONEMAP CDMX — Simulador de Alcance y Espacio Aéreo (Leaflet • Sin API Key)</title>
+
+  <!-- Leaflet.js 1.9.4 CSS (100% gratuito, sin API Key) -->
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app-layout" class="nukemap-layout">
+    <!-- ===================================================================
+         LIENZO PRINCIPAL DEL MAPA (IZQUIERDA — ESTILO NUKEMAP)
+         =================================================================== -->
+    <main class="map-pane">
+      <div id="map" class="leaflet-canvas" aria-label="Mapa interactivo de alcance de drones en CDMX"></div>
+
+      <!-- Mini HUD flotante superior izquierdo con telemetría del cursor -->
+      <div class="map-floating-hud">
+        <span class="hud-dot" id="hud-status-dot"></span>
+        <span id="hud-live-status" class="hud-status-text">CARGANDO MAPA...</span>
+        <span class="hud-divider">|</span>
+        <span class="mono hud-ceiling-pill" title="Techo máximo legal NOM-107-SCT3">MÁX 122 m AGL</span>
+        <span class="hud-divider">|</span>
+        <span id="hud-cursor-telemetry" class="mono">CURSOR: 19.3321, -99.1870 (0 m)</span>
+      </div>
+
+      <!-- Leyenda rápida flotante inferior izquierda sobre el mapa -->
+      <div class="map-mini-legend" aria-label="Leyenda rápida de colores">
+        <span><i class="swatch sw-r1"></i>VLOS</span>
+        <span><i class="swatch sw-r2"></i>Urbano</span>
+        <span><i class="swatch sw-r3"></i>RTH Batería</span>
+        <span><i class="swatch sw-r4"></i>Máx. Teórico</span>
+        <span><i class="swatch sw-nfz"></i>MMP / NFZ</span>
+        <span><i class="swatch sw-heli"></i>Helipuerto</span>
+      </div>
+
+      <!-- Botón para colapsar/mostrar panel lateral en pantallas pequeñas o vista completa -->
+      <button
+        type="button"
+        id="btn-toggle-sidebar"
+        class="sidebar-collapse-btn"
+        aria-expanded="true"
+        title="Ocultar / Mostrar panel de control"
+      >
+        <span id="collapse-arrow">&#9654;</span>
+      </button>
+    </main>
+
+    <!-- ===================================================================
+         PANEL LATERAL DERECHO DE CONTROL Y TELEMETRÍA (ESTILO NUKEMAP)
+         =================================================================== -->
+    <aside id="control-sidebar" class="nukemap-sidebar" aria-label="Panel de control y resultados">
+      <!-- Cabecera inspirada en NUKEMAP -->
+      <header class="nm-header">
+        <div class="nm-brand-block">
+          <h1 class="nm-logo">DRONEMAP <span class="nm-version">CDMX 2.0</span></h1>
+          <span class="nm-sub">NOM-107-SCT3 &bull; PIA SENEAM</span>
+        </div>
+        <div class="nm-free-badge" title="Funciona con Leaflet + OpenStreetMap + Esri sin API Key">
+          FREE GIS<br /><span>SIN API KEY</span>
+        </div>
+      </header>
+
+      <div class="nm-scroll">
+        <!-- PASO 1: PUNTO DE DESPEGUE, GPS NATIVO Y BÚSQUEDA -->
+        <section class="nm-step">
+          <div class="nm-step-title">
+            <strong>1.</strong> Punto de despegue (<code>H</code>): arrastra el pin, haz clic o usa tu GPS:
+          </div>
+
+          <select id="preset-select" class="nm-select" aria-label="Seleccionar punto de despegue precargado"></select>
+
+          <div class="gps-controls-row">
+            <button type="button" id="btn-my-gps" class="nm-btn nm-btn-gps" title="Centrar Home Point (H) en tu ubicación GPS actual">
+              &#9678; Mi GPS
+            </button>
+            <label class="gps-follow-toggle" title="Actualizar Home Point (H) automáticamente mientras te mueves">
+              <input type="checkbox" id="chk-follow-gps" />
+              <span>Seguir ubicación</span>
+            </label>
+            <span id="gps-accuracy-badge" class="gps-accuracy-pill mono hidden" title="Precisión estimada del receptor GPS">±-- m</span>
+          </div>
+          <div id="gps-live-status" class="gps-status-msg hidden" role="status"></div>
+
+          <form id="search-form" class="nm-search-row">
+            <label for="search-input" class="nm-inline-label">Buscar lugar o <code>lat, lng</code>:</label>
+            <div class="nm-search-controls">
+              <input
+                type="text"
+                id="search-input"
+                class="nm-input"
+                placeholder="Ej. Bellas Artes o 19.4352, -99.1412"
+                autocomplete="off"
+              />
+              <button type="submit" id="search-btn" class="nm-btn nm-btn-small">Ir</button>
+            </div>
+          </form>
+          <div id="search-feedback" class="nm-feedback hidden" role="status"></div>
+        </section>
+
+        <!-- PASO 2: MODELO DE DRON, BATERÍA, VIENTO Y SLIDERS DE ANILLOS EN VIVO -->
+        <section class="nm-step">
+          <div class="nm-step-title">
+            <strong>2.</strong> Perfil DJI, batería actual, viento y anillos calibrados a CDMX:
+          </div>
+
+          <select id="aircraft-select" class="nm-select" aria-label="Seleccionar perfil de dron"></select>
+          <p id="aircraft-note" class="nm-note"></p>
+
+          <!-- Controles ambientales y de energía (escalan dinámicamente Anillos 2 y 3) -->
+          <div class="sliders-box">
+            <!-- Batería actual (20% a 100%) -->
+            <div class="slider-row slider-env-block">
+              <div class="slider-header">
+                <label for="slider-battery">Batería actual (escala Anillos 2 y 3)</label>
+                <span id="val-battery" class="slider-val mono badge-batt">100%</span>
+              </div>
+              <input type="range" id="slider-battery" min="20" max="100" step="1" value="100" />
+
+              <!-- Selector de Viento: Calma / Moderado / Fuerte -->
+              <div class="env-subrow">
+                <span class="env-label">Viento en CDMX:</span>
+                <div class="wind-switcher" role="radiogroup" aria-label="Condición de viento">
+                  <button type="button" class="wind-btn active" data-wind="calm" title="0–12 km/h (100% alcance RTH)">
+                    Calma
+                  </button>
+                  <button type="button" class="wind-btn" data-wind="moderate" title="13–25 km/h (penalización moderada de retorno)">
+                    Moderado
+                  </button>
+                  <button type="button" class="wind-btn" data-wind="strong" title="26–38 km/h Nivel 5 (reduce RTH al 50%)">
+                    Fuerte
+                  </button>
+                </div>
+              </div>
+
+              <!-- Selector FCC 10 km vs CE 6 km para Anillo 4 -->
+              <div class="env-subrow">
+                <span class="env-label">Potencia Enlace RF:</span>
+                <div class="rf-switcher" role="radiogroup" aria-label="Norma de transmisión FCC o CE">
+                  <button type="button" id="btn-rf-fcc" class="rf-btn active" data-rf="fcc">
+                    FCC (10 km)
+                  </button>
+                  <button type="button" id="btn-rf-ce" class="rf-btn" data-rf="ce">
+                    CE (6 km)
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Anillo 1: VLOS / Norma AFAC (457 m | Máx 122 m AGL) -->
+            <div class="slider-row">
+              <div class="slider-header">
+                <label for="slider-r1"><span class="ring-dot dot-r1"></span>Anillo 1 — VLOS AFAC (máx. 122 m AGL)</label>
+                <span id="val-r1" class="slider-val mono">457 m</span>
+              </div>
+              <input type="range" id="slider-r1" min="150" max="1000" step="1" value="457" />
+            </div>
+
+            <!-- Anillo 2: Alcance Urbano Realista DJI O2 (1,500 m base) -->
+            <div class="slider-row">
+              <div class="slider-header">
+                <label for="slider-r2"><span class="ring-dot dot-r2"></span>Anillo 2 — Urbano Realista DJI O2</label>
+                <span id="val-r2" class="slider-val mono">1.50 km</span>
+              </div>
+              <input type="range" id="slider-r2" min="150" max="4000" step="10" value="1500" />
+            </div>
+
+            <!-- Anillo 3: Límite Prudente RTH (3,000 m base) -->
+            <div class="slider-row">
+              <div class="slider-header">
+                <label for="slider-r3"><span class="ring-dot dot-r3"></span>Anillo 3 — Límite Prudente RTH</label>
+                <span id="val-r3" class="slider-val mono">3.00 km</span>
+              </div>
+              <input type="range" id="slider-r3" min="200" max="7000" step="25" value="3000" />
+            </div>
+
+            <!-- Anillo 4: Máximo Teórico DJI O2 (FCC 10 km / CE 6 km) -->
+            <div class="slider-row">
+              <div class="slider-header">
+                <label for="slider-r4"><span class="ring-dot dot-r4"></span>Anillo 4 — Máximo Teórico RF</label>
+                <span id="val-r4" class="slider-val mono">10.00 km</span>
+              </div>
+              <input type="range" id="slider-r4" min="1000" max="20000" step="250" value="10000" />
+            </div>
+          </div>
+        </section>
+
+        <!-- PASO 3: CAPAS BASE GRATUITAS Y ZONAS RESTRINGIDAS -->
+        <section class="nm-step">
+          <div class="nm-step-title">
+            <strong>3.</strong> Capa base gratuita y espacio aéreo restringido CDMX:
+          </div>
+
+          <div class="basemap-switcher" role="radiogroup" aria-label="Selector de mapa base">
+            <button type="button" class="basemap-btn" data-basemap="osm">
+              Calles (OSM)
+            </button>
+            <button type="button" class="basemap-btn" data-basemap="satellite">
+              Satélite (Esri)
+            </button>
+            <button type="button" class="basemap-btn active" data-basemap="dark">
+              Oscuro (OSM)
+            </button>
+          </div>
+
+          <div class="nm-checkbox-grid">
+            <label class="nm-check">
+              <input type="checkbox" id="chk-rings" checked />
+              <span>Mostrar anillos de alcance (1–4)</span>
+            </label>
+            <label class="nm-check">
+              <input type="checkbox" id="chk-prohibited" checked />
+              <span>Zonas Prohibidas (MMP-9/10/11, AICM/AIFA)</span>
+            </label>
+            <label class="nm-check">
+              <input type="checkbox" id="chk-caution" checked />
+              <span>Helipuertos de Precaución (900 m)</span>
+            </label>
+            <label class="nm-check">
+              <input type="checkbox" id="chk-sat-labels" checked />
+              <span>Etiquetas viales sobre vista Satélite</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- PASO 4: ACCIONES RÁPIDAS (ESTILO BOTONERA NUKEMAP) -->
+        <section class="nm-step nm-actions-row">
+          <button type="button" id="btn-fit-rings" class="nm-btn nm-btn-detonate" title="Encuadrar cámara para ver los anillos activos">
+            Encuadrar Anillos
+          </button>
+          <div class="nm-sub-actions">
+            <button type="button" id="btn-center-home" class="nm-btn">Centrar Despegue</button>
+            <button type="button" id="btn-fit-urban" class="nm-btn" title="Acercar vista a operación VLOS / Urbana">Zoom VLOS</button>
+            <button type="button" id="btn-reset-sliders" class="nm-btn">Restablecer Dron</button>
+          </div>
+          <p class="nm-drag-hint">
+            Nota: Puedes arrastrar el pin de despegue en cualquier momento y los 4 anillos recalcularán áreas e intersecciones en tiempo real.
+          </p>
+        </section>
+
+        <!-- TARJETA DINÁMICA DE RESULTADOS, SUPERFICIE (km²) Y ALERTAS AÉREAS -->
+        <section class="nm-results" aria-live="polite">
+          <div class="nm-results-header">
+            <span>Telemetría del Punto de Despegue y Superficie Cubierta</span>
+          </div>
+
+          <!-- Coordenadas GPS Exactas -->
+          <div class="gps-readout-card">
+            <div class="gps-main">
+              <div>
+                <span class="gps-label">COORDENADAS GPS (WGS84)</span>
+                <div id="res-gps-decimal" class="gps-coords mono">19.332100, -99.187000</div>
+                <div id="res-gps-dms" class="gps-dms mono">19°19'55.6"N 099°11'13.2"W</div>
+              </div>
+              <button type="button" id="btn-copy-gps" class="nm-btn nm-btn-small" title="Copiar coordenadas al portapapeles">
+                Copiar GPS
+              </button>
+            </div>
+            <div class="gps-meta-row">
+              <span id="res-autonomy-est" class="mono">Autonomía est. CDMX: ~31 min</span>
+              <span id="res-nearest-nfz" class="mono">NFZ más cercana: -- km</span>
+            </div>
+          </div>
+
+          <!-- Alerta Automática de Intersección de Espacio Aéreo -->
+          <div id="airspace-alert-box" class="alert-card alert-ok">
+            <div class="alert-title-row">
+              <span id="alert-icon">&#10004;</span>
+              <strong id="alert-headline">ESPACIO AÉREO VERIFICADO</strong>
+            </div>
+            <ul id="alert-details-list" class="alert-list"></ul>
+          </div>
+
+          <!-- Desglose estilo NUKEMAP ("Effect distances") con radio y área en km² -->
+          <div id="rings-results-list" class="effect-distances-list"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Leaflet.js 1.9.4 JS + Base de datos aeronáutica + Motor interactivo -->
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script src="./zones_data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
