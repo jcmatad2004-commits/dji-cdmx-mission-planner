@@ -1080,6 +1080,134 @@ input[type="range"] {
 }
 
 /* ============================================================================
+   SECCIÓN 4: ANÁLISIS POSTVUELO (DJI FLIGHT LOG .CSV / .KML)
+   ============================================================================ */
+
+.nm-postflight {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-main);
+  border-bottom: none;
+  margin-bottom: 0;
+}
+
+.sr-only-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+.postflight-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.nm-btn-cyan {
+  flex: 1;
+  background: rgba(0, 245, 212, 0.16);
+  color: #00f5d4;
+  border-color: rgba(0, 245, 212, 0.55);
+}
+
+.nm-btn-cyan:hover {
+  background: rgba(0, 245, 212, 0.28);
+  color: #ffffff;
+}
+
+.nm-btn-clear {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border-color: var(--border-bright);
+}
+
+.nm-btn-clear:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.nm-btn-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.postflight-status {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  background: var(--bg-card);
+  color: #93c5fd;
+  border: 1px solid var(--border-main);
+}
+
+.postflight-status.pf-ok {
+  background: rgba(0, 245, 212, 0.1);
+  border-color: rgba(0, 245, 212, 0.45);
+  color: #99f6e4;
+}
+
+.postflight-status.pf-error {
+  background: rgba(220, 38, 38, 0.2);
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #fecaca;
+}
+
+.postflight-metrics {
+  margin-top: 8px;
+}
+
+.pf-metric-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.pf-metric-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-main);
+  border-radius: 4px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pf-span-2 {
+  grid-column: span 2;
+}
+
+.pf-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.pf-val-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pf-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.pf-value.pf-alt-danger {
+  color: #fca5a5;
+}
+
+/* ============================================================================
    RESPONSIVIDAD MÓVIL Y TABLET
    ============================================================================ */
 

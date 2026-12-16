@@ -282,6 +282,66 @@
           <!-- Desglose estilo NUKEMAP ("Effect distances") con radio y área en km² -->
           <div id="rings-results-list" class="effect-distances-list"></div>
         </section>
+
+        <!-- PASO 4: ANÁLISIS POSTVUELO (DJI FLIGHT LOG .CSV / .KML) -->
+        <section class="nm-step nm-postflight" aria-labelledby="postflight-heading">
+          <div id="postflight-heading" class="nm-step-title">
+            <strong>4. Análisis Postvuelo (DJI Flight Log .CSV / .KML)</strong>
+          </div>
+
+          <input
+            type="file"
+            id="postflight-file-input"
+            class="sr-only-file"
+            accept=".csv,.kml"
+          />
+
+          <div class="postflight-actions">
+            <button type="button" id="btn-load-postflight" class="nm-btn nm-btn-cyan">
+              &#128194; Cargar ruta (.CSV / .KML)
+            </button>
+            <button type="button" id="btn-clear-postflight" class="nm-btn nm-btn-clear" disabled>
+              Limpiar ruta
+            </button>
+          </div>
+
+          <div id="postflight-status" class="postflight-status hidden" role="status"></div>
+
+          <div id="postflight-metrics" class="postflight-metrics hidden">
+            <div class="pf-metric-grid">
+              <div class="pf-metric-card pf-span-2">
+                <span class="pf-label">DISTANCIA MÁX. DESDE HOME</span>
+                <div class="pf-val-row">
+                  <span id="pf-max-home-dist" class="pf-value mono">--</span>
+                  <span id="pf-ring-badge" class="zone-chip chip-clear">--</span>
+                </div>
+              </div>
+
+              <div class="pf-metric-card">
+                <span class="pf-label">DISTANCIA TOTAL</span>
+                <span id="pf-total-dist" class="pf-value mono">--</span>
+              </div>
+
+              <div class="pf-metric-card">
+                <span class="pf-label">ALTITUD MÁX. (AGL)</span>
+                <div class="pf-val-row">
+                  <span id="pf-max-alt" class="pf-value mono">--</span>
+                  <span id="pf-alt-alert" class="zone-chip chip-prohibited hidden">&gt;122 m</span>
+                </div>
+              </div>
+
+              <div class="pf-metric-card">
+                <span class="pf-label">BATERÍA (INI &rarr; FIN)</span>
+                <span id="pf-battery" class="pf-value mono">--</span>
+              </div>
+
+              <div class="pf-metric-card">
+                <span class="pf-label">DURACIÓN REAL</span>
+                <span id="pf-duration" class="pf-value mono">--</span>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </aside>
   </div>

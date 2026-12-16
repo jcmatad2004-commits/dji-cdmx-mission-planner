@@ -109,7 +109,9 @@
     homeMarker: null,
     ringCircles: {},
     prohibitedGroup: null,
-    cautionGroup: null
+    cautionGroup: null,
+    postflightGroup: null,
+    postflightSummary: null
   };
 
   /**
@@ -174,7 +176,20 @@
     alertIcon: document.getElementById("alert-icon"),
     alertHeadline: document.getElementById("alert-headline"),
     alertDetailsList: document.getElementById("alert-details-list"),
-    ringsResultsList: document.getElementById("rings-results-list")
+    ringsResultsList: document.getElementById("rings-results-list"),
+
+    postflightFileInput: document.getElementById("postflight-file-input"),
+    btnLoadPostflight: document.getElementById("btn-load-postflight"),
+    btnClearPostflight: document.getElementById("btn-clear-postflight"),
+    postflightStatus: document.getElementById("postflight-status"),
+    postflightMetrics: document.getElementById("postflight-metrics"),
+    pfMaxHomeDist: document.getElementById("pf-max-home-dist"),
+    pfRingBadge: document.getElementById("pf-ring-badge"),
+    pfTotalDist: document.getElementById("pf-total-dist"),
+    pfMaxAlt: document.getElementById("pf-max-alt"),
+    pfAltAlert: document.getElementById("pf-alt-alert"),
+    pfBattery: document.getElementById("pf-battery"),
+    pfDuration: document.getElementById("pf-duration")
   };
 
   /* ==========================================================================
@@ -358,6 +373,9 @@
     state.map.createPane("cautionPane");
     state.map.getPane("cautionPane").style.zIndex = 435;
 
+    state.map.createPane("postflightPane");
+    state.map.getPane("postflightPane").style.zIndex = 460;
+
     state.baseLayers = {
       osm: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
         maxZoom: 19,
@@ -393,6 +411,7 @@
     initRestrictedAirspaceLayers();
     initConcentricRings();
     initDraggableHomeMarker();
+    state.postflightGroup = L.layerGroup().addTo(state.map);
 
     state.map.on("click", (e) => {
       setHomePoint({ lat: e.latlng.lat, lng: e.latlng.lng }, "custom", false);
@@ -807,6 +826,480 @@
         `;
       })
       .join("");
+
+    updatePostflightRingComparison();
+  }
+
+  /* ==========================================================================
+     ANÁLISIS POSTVUELO (IMPORTADOR NATIVO .CSV / .KML DE DJI / AIRDATA)
+     ========================================================================== */
+
+  function showPostflightStatus(message, tone = "info") {
+    dom.postflightStatus.textContent = message;
+    dom.postflightStatus.classList.remove("hidden", "pf-ok", "pf-error");
+    if (tone === "ok") dom.postflightStatus.classList.add("pf-ok");
+    else if (tone === "error") dom.postflightStatus.classList.add("pf-error");
+  }
+
+  function formatDurationMinSec(totalSeconds) {
+    if (typeof totalSeconds !== "number" || !Number.isFinite(totalSeconds) || totalSeconds < 0) {
+      return "No disponible";
+    }
+    const rounded = Math.round(totalSeconds);
+    const mins = Math.floor(rounded / 60);
+    const secs = rounded % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")} min`;
+  }
+
+  function isValidCoordPair(lat, lng) {
+    return (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180 &&
+      !(Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6)
+    );
+  }
+
+  /**
+   * Parsea archivos .KML (Airdata UAV / PhantomHelp) buscando <LineString> o <gx:Track>
+   */
+  function parseKmlFlightLog(xmlText) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(xmlText, "application/xml");
+    if (doc.getElementsByTagName("parsererror").length > 0) {
+      throw new Error("El archivo .KML no tiene formato XML válido.");
+    }
+
+    const points = [];
+
+    // 1. Buscar <LineString><coordinates>
+    const lineStrings = doc.getElementsByTagName("LineString");
+    for (let i = 0; i < lineStrings.length; i++) {
+      const coordsNodes = lineStrings[i].getElementsByTagName("coordinates");
+      for (let j = 0; j < coordsNodes.length; j++) {
+        const raw = (coordsNodes[j].textContent || "").trim();
+        if (!raw) continue;
+        const tokens = raw.split(/\s+/);
+        tokens.forEach((tok) => {
+          const parts = tok.split(",");
+          if (parts.length < 2) return;
+          const lng = parseFloat(parts[0]);
+          const lat = parseFloat(parts[1]);
+          const alt = parts.length >= 3 ? parseFloat(parts[2]) : null;
+          if (isValidCoordPair(lat, lng)) {
+            points.push({
+              lat,
+              lng,
+              altM: Number.isFinite(alt) ? alt : null,
+              battPct: null,
+              timeSec: null
+            });
+          }
+        });
+      }
+    }
+
+    // 2. Fallback: <gx:Track> (<gx:coord> o coord con <when>)
+    if (points.length === 0) {
+      const tracks = doc.getElementsByTagNameNS("*", "Track");
+      for (let i = 0; i < tracks.length; i++) {
+        const whenNodes = tracks[i].getElementsByTagName("when");
+        const coordNodes = tracks[i].getElementsByTagNameNS("*", "coord");
+        for (let j = 0; j < coordNodes.length; j++) {
+          const parts = (coordNodes[j].textContent || "").trim().split(/\s+/);
+          if (parts.length < 2) continue;
+          const lng = parseFloat(parts[0]);
+          const lat = parseFloat(parts[1]);
+          const alt = parts.length >= 3 ? parseFloat(parts[2]) : null;
+          let timeSec = null;
+          if (whenNodes[j] && whenNodes[j].textContent) {
+            const ms = Date.parse(whenNodes[j].textContent.trim());
+            if (Number.isFinite(ms)) timeSec = ms / 1000;
+          }
+          if (isValidCoordPair(lat, lng)) {
+            points.push({
+              lat,
+              lng,
+              altM: Number.isFinite(alt) ? alt : null,
+              battPct: null,
+              timeSec
+            });
+          }
+        }
+      }
+    }
+
+    return points;
+  }
+
+  /**
+   * Divide una línea CSV respetando comillas dobles
+   */
+  function splitCsvLine(line, delimiter) {
+    const out = [];
+    let current = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === delimiter && !inQuotes) {
+        out.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    out.push(current.trim());
+    return out;
+  }
+
+  /**
+   * Parsea archivos .CSV exportados desde PhantomHelp / Airdata UAV
+   */
+  function parseCsvFlightLog(csvText) {
+    const rawLines = csvText
+      .replace(/^\uFEFF/, "")
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0);
+
+    if (rawLines.length < 2) return [];
+
+    let delimiter = ",";
+    let headerIdx = 0;
+
+    if (/^sep=./i.test(rawLines[0].trim())) {
+      delimiter = rawLines[0].trim().slice(4, 5) || ",";
+      headerIdx = 1;
+    }
+
+    if (headerIdx >= rawLines.length - 1) return [];
+
+    const headerLine = rawLines[headerIdx];
+    if (delimiter === "," && !headerLine.includes(",") && headerLine.includes(";")) {
+      delimiter = ";";
+    }
+
+    const headers = splitCsvLine(headerLine, delimiter).map((h) => h.toLowerCase());
+
+    const findCol = (candidates) => {
+      for (const cand of candidates) {
+        const exact = headers.indexOf(cand);
+        if (exact !== -1) return exact;
+      }
+      for (const cand of candidates) {
+        const partial = headers.findIndex((h) => h.includes(cand));
+        if (partial !== -1) return partial;
+      }
+      return -1;
+    };
+
+    const latIdx = findCol(["osd.latitude", "latitude", "lat"]);
+    const lngIdx = findCol(["osd.longitude", "longitude", "lng", "lon"]);
+    if (latIdx === -1 || lngIdx === -1) {
+      throw new Error(
+        "El CSV no contiene columnas de latitud/longitud reconocidas (ej. OSD.latitude / latitude)."
+      );
+    }
+
+    const altIdx = findCol([
+      "osd.height [m]",
+      "osd.height",
+      "height_above_takeoff(feet)",
+      "height_above_takeoff(m)",
+      "altitude(m)",
+      "altitude [m]",
+      "altitude"
+    ]);
+    const altInFeet = altIdx !== -1 && /feet|\[ft\]|\(ft\)/i.test(headers[altIdx]);
+
+    const battIdx = findCol([
+      "battery.chargelevel",
+      "battery_percent",
+      "battery(%)",
+      "chargelevel",
+      "battery"
+    ]);
+
+    const timeIdx = findCol([
+      "osd.flytime [s]",
+      "osd.flytime",
+      "time(millisecond)",
+      "time(ms)",
+      "time(seconds)",
+      "datetime(utc)",
+      "datetime",
+      "time"
+    ]);
+    const timeInMs =
+      timeIdx !== -1 && /millisecond|\(ms\)|\[ms\]/i.test(headers[timeIdx]);
+
+    const points = [];
+    for (let i = headerIdx + 1; i < rawLines.length; i++) {
+      const cols = splitCsvLine(rawLines[i], delimiter);
+      if (cols.length <= Math.max(latIdx, lngIdx)) continue;
+
+      const lat = parseFloat(cols[latIdx]);
+      const lng = parseFloat(cols[lngIdx]);
+      if (!isValidCoordPair(lat, lng)) continue;
+
+      let altM = null;
+      if (altIdx !== -1 && cols[altIdx] !== "") {
+        const rawAlt = parseFloat(cols[altIdx]);
+        if (Number.isFinite(rawAlt)) {
+          altM = altInFeet ? rawAlt * 0.3048 : rawAlt;
+        }
+      }
+
+      let battPct = null;
+      if (battIdx !== -1 && cols[battIdx] !== "") {
+        const rawBatt = parseFloat(cols[battIdx]);
+        if (Number.isFinite(rawBatt) && rawBatt >= 0 && rawBatt <= 100) {
+          battPct = rawBatt;
+        }
+      }
+
+      let timeSec = null;
+      if (timeIdx !== -1 && cols[timeIdx] !== "") {
+        const rawTime = cols[timeIdx];
+        const numTime = Number(rawTime);
+        if (Number.isFinite(numTime)) {
+          timeSec = timeInMs ? numTime / 1000 : numTime;
+        } else {
+          const parsedMs = Date.parse(rawTime);
+          if (Number.isFinite(parsedMs)) timeSec = parsedMs / 1000;
+        }
+      }
+
+      points.push({ lat, lng, altM, battPct, timeSec });
+    }
+
+    return points;
+  }
+
+  function analyzeFlightTrack(points) {
+    const takeoff = points[0];
+    let totalDistMeters = 0;
+    let maxDistFromHomeMeters = 0;
+    let maxAltMeters = null;
+
+    let firstBatt = null;
+    let lastBatt = null;
+    let minTime = null;
+    let maxTime = null;
+
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (i > 0) {
+        totalDistMeters += haversineMeters(points[i - 1], p);
+      }
+      const dHome = haversineMeters(takeoff, p);
+      if (dHome > maxDistFromHomeMeters) {
+        maxDistFromHomeMeters = dHome;
+      }
+
+      if (p.altM !== null && (maxAltMeters === null || p.altM > maxAltMeters)) {
+        maxAltMeters = p.altM;
+      }
+
+      if (p.battPct !== null) {
+        if (firstBatt === null) firstBatt = p.battPct;
+        lastBatt = p.battPct;
+      }
+
+      if (p.timeSec !== null) {
+        if (minTime === null || p.timeSec < minTime) minTime = p.timeSec;
+        if (maxTime === null || p.timeSec > maxTime) maxTime = p.timeSec;
+      }
+    }
+
+    // Normalizar altitud relativa si KML trae altitud MSL (> 1,500 m en CDMX)
+    let isRelativeAlt = true;
+    if (maxAltMeters !== null && points[0].altM !== null && points[0].altM > 600) {
+      const baseAlt = points[0].altM;
+      let maxAgl = 0;
+      points.forEach((p) => {
+        if (p.altM !== null) {
+          const agl = p.altM - baseAlt;
+          if (agl > maxAgl) maxAgl = agl;
+        }
+      });
+      maxAltMeters = maxAgl;
+      isRelativeAlt = false;
+    }
+
+    const durationSec =
+      minTime !== null && maxTime !== null && maxTime >= minTime
+        ? maxTime - minTime
+        : null;
+
+    return {
+      pointCount: points.length,
+      takeoff,
+      landing: points[points.length - 1],
+      totalDistMeters,
+      maxDistFromHomeMeters,
+      maxAltMeters,
+      isRelativeAlt,
+      firstBatt,
+      lastBatt,
+      durationSec
+    };
+  }
+
+  function updatePostflightRingComparison() {
+    const summary = state.postflightSummary;
+    if (!summary) return;
+
+    const d = summary.maxDistFromHomeMeters;
+    dom.pfRingBadge.classList.remove("chip-clear", "chip-caution", "chip-prohibited");
+
+    if (d <= state.radii.r1) {
+      dom.pfRingBadge.classList.add("chip-clear");
+      dom.pfRingBadge.textContent = "Dentro de VLOS";
+    } else if (d <= state.radii.r2) {
+      dom.pfRingBadge.classList.add("chip-caution");
+      dom.pfRingBadge.textContent = "Dentro de Urbano";
+    } else if (d <= state.radii.r3) {
+      dom.pfRingBadge.classList.add("chip-caution");
+      dom.pfRingBadge.textContent = "Zona RTH";
+    } else {
+      dom.pfRingBadge.classList.add("chip-prohibited");
+      dom.pfRingBadge.textContent = "Excedió límite RTH";
+    }
+  }
+
+  function renderPostflightTrack(points, fileName) {
+    state.postflightGroup.clearLayers();
+
+    const latlngs = points.map((p) => [p.lat, p.lng]);
+    const trackLine = L.polyline(latlngs, {
+      pane: "postflightPane",
+      color: "#00f5d4",
+      weight: 3.2,
+      opacity: 0.95
+    }).addTo(state.postflightGroup);
+
+    const startPt = points[0];
+    const endPt = points[points.length - 1];
+
+    L.circleMarker([startPt.lat, startPt.lng], {
+      pane: "postflightPane",
+      radius: 7,
+      color: "#052e2b",
+      weight: 2,
+      fillColor: "#22c55e",
+      fillOpacity: 1
+    })
+      .bindPopup(`<strong>Inicio de vuelo</strong><br/>${startPt.lat.toFixed(6)}, ${startPt.lng.toFixed(6)}`)
+      .bindTooltip("Inicio", { direction: "top" })
+      .addTo(state.postflightGroup);
+
+    L.circleMarker([endPt.lat, endPt.lng], {
+      pane: "postflightPane",
+      radius: 7,
+      color: "#052e2b",
+      weight: 2,
+      fillColor: "#00f5d4",
+      fillOpacity: 1
+    })
+      .bindPopup(`<strong>Aterrizaje</strong><br/>${endPt.lat.toFixed(6)}, ${endPt.lng.toFixed(6)}`)
+      .bindTooltip("Aterrizaje", { direction: "top" })
+      .addTo(state.postflightGroup);
+
+    const summary = analyzeFlightTrack(points);
+    state.postflightSummary = summary;
+
+    dom.pfMaxHomeDist.textContent = formatRadius(summary.maxDistFromHomeMeters);
+    dom.pfTotalDist.textContent = `${(summary.totalDistMeters / 1000).toFixed(2)} km`;
+
+    if (summary.maxAltMeters !== null) {
+      dom.pfMaxAlt.textContent = `${Math.round(summary.maxAltMeters)} m AGL`;
+      const overCeiling = summary.maxAltMeters > 122;
+      dom.pfMaxAlt.classList.toggle("pf-alt-danger", overCeiling);
+      dom.pfAltAlert.classList.toggle("hidden", !overCeiling);
+    } else {
+      dom.pfMaxAlt.textContent = "No disponible";
+      dom.pfMaxAlt.classList.remove("pf-alt-danger");
+      dom.pfAltAlert.classList.add("hidden");
+    }
+
+    if (summary.firstBatt !== null && summary.lastBatt !== null) {
+      const used = Math.max(0, Math.round(summary.firstBatt - summary.lastBatt));
+      dom.pfBattery.textContent = `${Math.round(summary.firstBatt)}% → ${Math.round(
+        summary.lastBatt
+      )}% (-${used}%)`;
+    } else {
+      dom.pfBattery.textContent = "N/D en archivo";
+    }
+
+    dom.pfDuration.textContent = formatDurationMinSec(summary.durationSec);
+
+    updatePostflightRingComparison();
+    dom.postflightMetrics.classList.remove("hidden");
+    dom.btnClearPostflight.disabled = false;
+    showPostflightStatus(
+      `Ruta cargada: ${fileName} (${summary.pointCount.toLocaleString("es-MX")} puntos GPS).`,
+      "ok"
+    );
+
+    state.map.fitBounds(trackLine.getBounds(), { padding: [36, 36] });
+  }
+
+  function clearPostflightTrack() {
+    if (state.postflightGroup) {
+      state.postflightGroup.clearLayers();
+    }
+    state.postflightSummary = null;
+    dom.postflightFileInput.value = "";
+    dom.postflightMetrics.classList.add("hidden");
+    dom.postflightStatus.classList.add("hidden");
+    dom.btnClearPostflight.disabled = true;
+  }
+
+  function handlePostflightFileSelected(file) {
+    if (!file) return;
+    const ext = file.name.split(".").pop().toLowerCase();
+    if (ext !== "csv" && ext !== "kml") {
+      showPostflightStatus("Formato no soportado. Selecciona un archivo .CSV o .KML.", "error");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || "").trim();
+        if (!text) {
+          throw new Error("El archivo seleccionado está vacío.");
+        }
+        const points =
+          ext === "kml" ? parseKmlFlightLog(text) : parseCsvFlightLog(text);
+        if (!points || points.length < 2) {
+          throw new Error(
+            "No se encontraron suficientes coordenadas GPS válidas (mínimo 2 puntos)."
+          );
+        }
+        renderPostflightTrack(points, file.name);
+      } catch (err) {
+        clearPostflightTrack();
+        showPostflightStatus(
+          err && err.message ? err.message : "No fue posible procesar el registro de vuelo.",
+          "error"
+        );
+      }
+    };
+    reader.onerror = () => {
+      showPostflightStatus("Error al leer el archivo local.", "error");
+    };
+    reader.readAsText(file);
   }
 
   /* ==========================================================================
@@ -1287,6 +1780,18 @@
         dom.searchInput.select();
       }
     });
+
+    // Importador Postvuelo (.CSV / .KML)
+    dom.btnLoadPostflight.addEventListener("click", () => {
+      dom.postflightFileInput.click();
+    });
+
+    dom.postflightFileInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handlePostflightFileSelected(file);
+    });
+
+    dom.btnClearPostflight.addEventListener("click", clearPostflightTrack);
   }
 
   /* ==========================================================================
